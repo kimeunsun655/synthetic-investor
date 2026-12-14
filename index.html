@@ -6351,7 +6351,7 @@ function ivLastAnswerAt(s, pa) {
 const SC_VIEW = { sid: null, rowId: null, s: null, pa: null, timer: null, err: '' };
 function scViewClose() {
   clearInterval(SC_VIEW.timer); SC_VIEW.timer = null; SC_VIEW.sid = null; SC_VIEW.rowId = null; SC_VIEW.s = null; SC_VIEW.pa = null; SC_VIEW.err = '';
-  const el = document.getElementById('sc-view'); if (el) el.remove();
+  const el = document.getElementById('sc-view'); if (el) { el.remove(); document.documentElement.style.overflow = ''; }
 }
 async function scViewFetch() {
   const id = SC_VIEW.sid;
@@ -6375,6 +6375,7 @@ function ivReadOpen(sid, row) {
   const el = document.createElement('div');
   el.id = 'sc-view'; el.className = 'sc-view';
   el.innerHTML = '<div class="sc-view-backdrop" data-v="close"></div><aside class="sc-view-panel" role="dialog" aria-modal="true" aria-label="인터뷰 보기"></aside>';
+  document.documentElement.style.overflow = 'hidden';   // 패널이 열려 있는 동안 뒤 페이지는 스크롤하지 않는다 (스크롤바 하나만)
   document.body.appendChild(el);
   scViewRender();
   scViewFetch();
@@ -6399,7 +6400,7 @@ function ivReadOpen(sid, row) {
 }
 function scViewOpen(row) { ivReadOpen(row.review.interviewId, row); }
 // 채팅 화면으로 보기 — 작업 화면과 같은 말풍선으로 대화만 보여 준다 (읽기 전용: 저장·수정하는 버튼 없음)
-function ivChatViewClose() { const el = document.getElementById('iv-chatview'); if (!el) return; const back = el._back; el.remove(); if (back) back(); }
+function ivChatViewClose() { const el = document.getElementById('iv-chatview'); if (!el) return; const back = el._back; el.remove(); document.documentElement.style.overflow = ''; if (back) back(); }
 function ivChatViewOpen(s, back) {
   ivChatViewClose();
   const cur = ivCurrentStage(s);
@@ -6425,6 +6426,7 @@ function ivChatViewOpen(s, back) {
     <div class="iv-chatview-msgs">${turns}</div></div>`;
   el._back = back || null;
   el.addEventListener('click', e => { if (e.target.closest('[data-cv="close"]') || e.target === el) ivChatViewClose(); });
+  document.documentElement.style.overflow = 'hidden';   // 뒤 페이지 스크롤바를 숨겨 스크롤바가 하나만 보이게
   document.body.appendChild(el);
 }
 function scViewRender() {
