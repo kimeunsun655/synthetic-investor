@@ -4724,6 +4724,8 @@ function ivRenderComposer() {
     <div class="iv-actions"><button class="iv-btn ghost lg" data-act="prop-skip">건너뛰기</button><button class="iv-btn lg" data-act="prop-edit">${IV.editing ? '수정 취소' : '수정하기'}</button><button class="iv-btn dark lg" data-act="prop-send">${edited ? (real ? '고쳐서 묻기' : '수정해서 전송') : (real ? '그대로 묻기' : '그대로 전송')}</button></div>`;
 }
 function ivDoneHtml(s) {
+  if (ivIsViewOnly(s)) return `<div class="iv-comp-head"><b>인터뷰가 끝났습니다</b><span class="iv-chip">${ivEsc(s.endReason)}</span><span class="iv-chip">질문 ${ivAsked(s).length}개 · ${ivFmtTime(s.elapsedSec)}</span><span class="iv-chip blue">읽기 전용${ivReviewed(s) ? ' · 리뷰 완료' : ''}</span></div>
+    <div class="iv-actions"><button class="iv-btn ghost lg" data-act="real-close">닫기</button>${ivReviewed(s) ? '<button class="iv-btn dark lg" data-act="view-review">리뷰 보기</button>' : ''}</div>`;
   return `<div class="iv-comp-head"><b>인터뷰가 끝났습니다</b><span class="iv-chip">${ivEsc(s.endReason)}</span><span class="iv-chip">질문 ${ivAsked(s).length}개 · ${ivFmtTime(s.elapsedSec)}</span></div>
     <div class="iv-actions"><button class="iv-btn ghost lg" data-act="new-interview">새 인터뷰</button><button class="iv-btn dark lg" data-act="open-review">리뷰하기</button></div>`;
 }
@@ -4824,10 +4826,12 @@ function ivInitEvents() {
   const root = document.getElementById('tab-interview');
   root.addEventListener('click', e => {
     const modeBtn = e.target.closest('#iv-mode-seg button');
-    if (modeBtn) { ivSetMode(modeBtn.dataset.mode); return; }
+    if (modeBtn) { if (IV.viewOnly && modeBtn.dataset.mode !== IV.mode) { IV.viewOnly = null; IV.current.real = null; } ivSetMode(modeBtn.dataset.mode); return; }
     const el = e.target.closest('[data-act]');
     if (!el) return;
     const act = el.dataset.act;
+    if (IV.mode === 'real' && ivIsViewOnly(IV.current.real) && !['real-close', 'view-review'].includes(act)) return;   // 읽기 전용: 바꾸는 동작은 무시
+    if (act === 'view-review') { const sid = IV.current.real.id, v = IV.viewOnly; IV.viewOnly = null; IV.current.real = null; ivResetDrafts(); ivRenderAll(); ivOpenReview(sid); IV.reviewReturn = v && v.ret; ivRenderReview(); return; }
     const s = ivCur();
     if (act === 'pick-persona') ivSelectPersona(el.dataset.id);
     else if (act === 'resuggest') { if (s) ivSuggestNext(s); }
@@ -5729,9 +5733,15 @@ function ivRestoreCurrent() {
   return changed;
 }
 // 지난 실제 인터뷰를 다시 연다 — 저장소의 최신 내용(참가자가 링크로 이어간 부분 포함)으로 맞춘 뒤 이어서 진행
-async function ivOpenRealSession(id) {
+async function ivOpenRealSession(id, view) {
   const s = IV.sessions[id];
   if (!s) return;
+  if (view) {   // 작업 화면에서 보기 (읽기 전용) — 화면 배치는 그대로, 바꾸는 동작은 막는다
+    IV.viewOnly = { id, back: view.back || null };
+    IV.current.real = s;
+    ivResetDrafts(); ivRenderAll();
+    return;
+  }
   if (ivReviewed(s)) { ivReadOpen(id); return; }   // 리뷰가 끝난 인터뷰는 보기만
   IV.current.real = s;
   ivResetDrafts();
@@ -5740,7 +5750,12 @@ async function ivOpenRealSession(id) {
   if (ivReviewed(s)) { ivCloseReviewed(s); ivRenderAll(); ivReadOpen(id); return; }   // 팀원이 그사이 리뷰를 끝냈으면 보기로
   if (IV.current.real === s) { ivRenderAll(); ivSyncPoll(); }
 }
-function ivCloseRealSession() { IV.current.real = null; ivResetDrafts(); ivSyncPoll(); ivRenderAll(); }
+function ivCloseRealSession() {
+  const v = IV.viewOnly; IV.viewOnly = null;
+  IV.current.real = null; ivResetDrafts(); ivSyncPoll(); ivRenderAll();
+  if (v && v.back) v.back();   // 보기 전용으로 열었으면 원래 보던 패널로 돌아간다
+}
+function ivIsViewOnly(s) { return !!(s && IV.viewOnly && IV.viewOnly.id === s.id && IV.current.real === s); }
 // 리뷰가 끝난 인터뷰는 작업 화면에서 내린다 (진행 방식마다 열려 있던 인터뷰가 그 인터뷰면 비운다)
 function ivReviewed(s) { return !!(s && s.review && s.review.status === 'done'); }
 function ivCloseReviewed(s) {
@@ -6385,7 +6400,17 @@ function ivReadOpen(sid, row) {
     const act = v.dataset.v, s = SC_VIEW.s;
     if (act === 'close') scViewClose();
     else if (act === 'work') { scViewClose(); ivOpenRealFromPending(sid); }
-    else if (act === 'chat' && s) { const rowId = SC_VIEW.rowId; scViewClose(); ivChatViewOpen(s, () => ivReadOpen(sid, rowId ? SC.rows.find(r => r.id === rowId) : null)); }
+    else if (act === 'chat' && s) {
+      const rowId = SC_VIEW.rowId, tab = document.querySelector('.tab-btn.active') ? document.querySelector('.tab-btn.active').dataset.tab : 'interview';
+      const back = () => { if (tab !== 'interview') selectTab(tab); ivReadOpen(sid, rowId ? SC.rows.find(r => r.id === rowId) : null); };
+      scViewClose();
+      if (s.kind === 'real') {   // 실제 인터뷰는 작업 화면 그대로 (읽기 전용)
+        if (!IV.sessions[sid]) IV.sessions[sid] = s;
+        ivShowView(null); selectTab('interview'); IV.mode = 'real';
+        ivOpenRealSession(sid, { back });
+        IV.viewOnly.ret = { sid, rowId, tab };
+      } else ivChatViewOpen(s, back);   // 합성 인터뷰는 대화만 따로 띄운다
+    }
     else if (act === 'review') {
       const back = { sid, rowId: SC_VIEW.rowId, tab: document.querySelector('.tab-btn.active') ? document.querySelector('.tab-btn.active').dataset.tab : 'interview' };
       scViewClose();
@@ -6490,7 +6515,7 @@ function scViewRender() {
   // 리뷰가 끝난 인터뷰는 작업 화면 대신 리뷰 화면으로만 연다
   const go = reviewed ? '<button class="iv-btn sc-mini" data-v="review">리뷰 보기</button>'
     : (s && s.kind === 'real') ? '<button class="iv-btn sc-mini" data-v="work">작업 화면에서 열기</button>' : '';
-  const chat = s && s.turns.length ? '<button class="iv-btn ghost sc-mini" data-v="chat" style="margin-left:auto;">채팅 화면으로 보기</button>' : '';
+  const chat = s && s.turns.length && (s.kind !== 'real' || reviewed) ? `<button class="iv-btn ghost sc-mini" data-v="chat" style="margin-left:auto;">${s.kind === 'real' ? '작업 화면에서 보기' : '채팅 화면으로 보기'}</button>` : '';
   const foot = `<div class="sc-view-foot"><button class="iv-btn ghost sc-mini" data-v="txt">대화 저장 (TXT)</button><button class="iv-btn ghost sc-mini" data-v="csv">AI 기록 (CSV)</button>${chat}${go ? (chat ? go : go.replace('data-v=', 'style="margin-left:auto;" data-v=')) : ''}</div>`;
   const scroller = panel.querySelector('.sc-view-body');
   const keep = scroller ? scroller.scrollTop : 0;
