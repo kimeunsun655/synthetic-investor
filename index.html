@@ -1436,6 +1436,14 @@
   .sc-v-crit b { font-size: 12px; white-space: nowrap; color: var(--cal-muted); }
   .sc-v-crit b.g-충분 { color: #047857; } .sc-v-crit b.g-부분 { color: #92400e; } .sc-v-crit b.g-부족 { color: var(--cal-error); }
   .sc-view-foot { display: flex; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--cal-hairline); background: var(--cal-canvas); }
+  /* 채팅 화면으로 보기 — 읽기 전용, 작업 화면과 같은 말풍선 */
+  .iv-chatview { position: fixed; inset: 0; z-index: 160; background: var(--cal-surface-soft); display: flex; justify-content: center; overflow-y: auto; padding: 24px 16px; }
+  .iv-chatview-card { width: min(980px, 100%); background: var(--cal-canvas); border: 1px solid var(--cal-hairline); border-radius: 14px; display: flex; flex-direction: column; align-self: flex-start; }
+  .iv-chatview-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 16px 20px 0; }
+  .iv-chatview-head .who { font-size: 15px; font-weight: 700; color: var(--cal-ink); }
+  .iv-chatview-head .iv-btn { margin-left: auto; height: 32px; }
+  .iv-chatview .iv-stages { padding: 0 20px; }
+  .iv-chatview-msgs { display: flex; flex-direction: column; gap: 10px; padding: 20px; border-top: 1px solid var(--cal-hairline); margin-top: 16px; }
   /* 참가자 스크리닝 화면 */
   .sc-body { padding: 16px 20px 40px; }
   .sc-intro { background: var(--cal-canvas); border: 1px solid var(--cal-hairline); border-radius: 12px; padding: 16px; font-size: 14px; line-height: 1.7; color: var(--cal-body); margin-bottom: 16px; }
@@ -6376,6 +6384,7 @@ function ivReadOpen(sid, row) {
     const act = v.dataset.v, s = SC_VIEW.s;
     if (act === 'close') scViewClose();
     else if (act === 'work') { scViewClose(); ivOpenRealFromPending(sid); }
+    else if (act === 'chat' && s) { const rowId = SC_VIEW.rowId; scViewClose(); ivChatViewOpen(s, () => ivReadOpen(sid, rowId ? SC.rows.find(r => r.id === rowId) : null)); }
     else if (act === 'review') {
       const back = { sid, rowId: SC_VIEW.rowId, tab: document.querySelector('.tab-btn.active') ? document.querySelector('.tab-btn.active').dataset.tab : 'interview' };
       scViewClose();
@@ -6389,6 +6398,35 @@ function ivReadOpen(sid, row) {
   });
 }
 function scViewOpen(row) { ivReadOpen(row.review.interviewId, row); }
+// 채팅 화면으로 보기 — 작업 화면과 같은 말풍선으로 대화만 보여 준다 (읽기 전용: 저장·수정하는 버튼 없음)
+function ivChatViewClose() { const el = document.getElementById('iv-chatview'); if (!el) return; const back = el._back; el.remove(); if (back) back(); }
+function ivChatViewOpen(s, back) {
+  ivChatViewClose();
+  const cur = ivCurrentStage(s);
+  const curIdx = cur ? IV_STAGES.findIndex(x => x.key === cur) : -1;
+  const stages = IV_STAGES.map((st, i) => {
+    let cls = '', fill = 0, label = st.name;
+    if (st.skip) { cls = 'skip'; label = '건너뜀'; }
+    else if (s.endedAt ? i <= curIdx : i < curIdx) { cls = 'done'; fill = 100; }
+    else if (i === curIdx) { cls = 'current'; fill = 50; }
+    return `<div class="iv-stage ${cls}"><div class="iv-stage-bar"><i style="width:${fill}%"></i></div><div class="iv-stage-label">${IV_ICON}${ivEsc(label)}</div></div>`;
+  }).join('');
+  const reviewed = ivReviewed(s);
+  const state = s.endedAt ? (reviewed ? '끝남 · 리뷰 완료' : '끝남') : '진행 중';
+  const turns = s.turns.map(t => ivTurnHtml(s, Object.assign({}, t, { answerError: null }))).join('') || '<div class="iv-empty">아직 대화가 없습니다.</div>';
+  const el = document.createElement('div');
+  el.id = 'iv-chatview'; el.className = 'iv-chatview';
+  el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', '채팅 화면으로 보기');
+  el.innerHTML = `<div class="iv-chatview-card">
+    <div class="iv-chatview-head"><span class="who">${ivEsc(s.profile.code)}${s.kind === 'real' ? '' : ' · ' + ivEsc(ivProfileLine(s))}</span>
+      <span class="iv-chip">${ivEsc(ivModeLabel(s.mode))} · 읽기 전용</span><span class="iv-chip line">${ivEsc(state)} · 질문 ${ivAsked(s).length}개</span>
+      <button class="iv-btn ghost" data-cv="close">닫기</button></div>
+    <div class="iv-stages">${stages}</div>
+    <div class="iv-chatview-msgs">${turns}</div></div>`;
+  el._back = back || null;
+  el.addEventListener('click', e => { if (e.target.closest('[data-cv="close"]') || e.target === el) ivChatViewClose(); });
+  document.body.appendChild(el);
+}
 function scViewRender() {
   const panel = document.querySelector('#sc-view .sc-view-panel');
   if (!panel) return;
@@ -6448,9 +6486,10 @@ function scViewRender() {
       ${reviewHtml}<div class="sc-view-sec">대화 ${s.turns.length ? '' : '<span class="sc-sub">아직 질문이 없어요</span>'}</div>${turns}`;
   }
   // 리뷰가 끝난 인터뷰는 작업 화면 대신 리뷰 화면으로만 연다
-  const go = reviewed ? '<button class="iv-btn sc-mini" data-v="review" style="margin-left:auto;">리뷰 보기</button>'
-    : (s && s.kind === 'real') ? '<button class="iv-btn sc-mini" data-v="work" style="margin-left:auto;">작업 화면에서 열기</button>' : '';
-  const foot = `<div class="sc-view-foot"><button class="iv-btn ghost sc-mini" data-v="txt">대화 저장 (TXT)</button><button class="iv-btn ghost sc-mini" data-v="csv">AI 기록 (CSV)</button>${go}</div>`;
+  const go = reviewed ? '<button class="iv-btn sc-mini" data-v="review">리뷰 보기</button>'
+    : (s && s.kind === 'real') ? '<button class="iv-btn sc-mini" data-v="work">작업 화면에서 열기</button>' : '';
+  const chat = s && s.turns.length ? '<button class="iv-btn ghost sc-mini" data-v="chat" style="margin-left:auto;">채팅 화면으로 보기</button>' : '';
+  const foot = `<div class="sc-view-foot"><button class="iv-btn ghost sc-mini" data-v="txt">대화 저장 (TXT)</button><button class="iv-btn ghost sc-mini" data-v="csv">AI 기록 (CSV)</button>${chat}${go ? (chat ? go : go.replace('data-v=', 'style="margin-left:auto;" data-v=')) : ''}</div>`;
   const scroller = panel.querySelector('.sc-view-body');
   const keep = scroller ? scroller.scrollTop : 0;
   panel.innerHTML = head + `<div class="sc-view-body">${body}</div>` + foot;
@@ -6493,7 +6532,7 @@ function scInitEvents() {
     if (inMenu) { const b = e.target.closest('button'); scCloseMenu(); if (b) scHandleAction(b); }
     else if (!dots) scCloseMenu();
   }, true);
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') { scCloseMenu(); scViewClose(); } });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (document.getElementById('iv-chatview')) { ivChatViewClose(); return; } scCloseMenu(); scViewClose(); } });
   window.addEventListener('scroll', scCloseMenu, true);
 }
 
